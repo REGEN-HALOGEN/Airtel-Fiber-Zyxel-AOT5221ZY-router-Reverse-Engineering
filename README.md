@@ -1,42 +1,70 @@
-# Airtel AOT5221ZY (Zyxel PX5311-R0) Reverse Engineering
+# Airtel AOT5221ZY (Zyxel PX5311-R0) Reverse Engineering & Unlock Toolkit
 
 [![SoC: Realtek RTL9607C](https://img.shields.io/badge/SoC-Realtek_RTL9607C-blue.svg)](https://www.realtek.com/)
 [![Arch: AArch64](https://img.shields.io/badge/Arch-AArch64_Cortex--A53-orange.svg)]()
 [![Kernel: Linux 5.10.138](https://img.shields.io/badge/Kernel-Linux_5.10.138-green.svg)]()
 [![Protocol: PPPoE over Ethernet](https://img.shields.io/badge/WAN-PPPoE_over_LAN4-purple.svg)]()
-[![Methodology: 100% Read-Only](https://img.shields.io/badge/Audit-Strictly_Read--Only-red.svg)]()
+[![Status: Runtime Validated](https://img.shields.io/badge/Status-Unlocked_%26_Validated-brightgreen.svg)]()
 
-> **Master Repository for Deep Reverse-Engineering the Airtel AOT5221ZY Wi-Fi 6 GPON ONT Router (Zyxel PX5311-R0 OEM, Realtek Taurus Platform) to Enable Native Ethernet WAN and ISP PPPoE.**
+> **Complete reverse engineering reference, step-by-step unlock guide, and automation scripts for converting the Airtel Zyxel AOT-5221ZY (Zyxel PX5311-R0 OEM, Realtek Taurus platform, firmware `R_2.11`) from a locked ISP-branded GPON ONT into an unlocked, standalone Ethernet-WAN (`LAN4`) router.**
 
 ---
 
 ## 📋 Table of Contents
 
-- [Overview & Mission](#-overview--mission)
+- [Overview & Current Status](#-overview--current-status)
+- [Quick Start (Automated Scripts)](#-quick-start-automated-scripts)
 - [Target Hardware & Platform](#-target-hardware--platform)
-- [Executive Summary of Discoveries](#-executive-summary-of-discoveries)
+- [Key Runtime Discoveries Beyond Static Analysis](#-key-runtime-discoveries-beyond-static-analysis)
 - [Repository Structure](#-repository-structure)
-- [Deep Dive: Subsystem Analysis](#-deep-dive-subsystem-analysis)
-  - [1. Switch Port Mapping & Hardware Masks](#1-switch-port-mapping--hardware-masks)
-  - [2. Virtual Network Layer (`nas0_notag`)](#2-virtual-network-layer-nas0_notag)
-  - [3. Backend WAN Configuration Stack](#3-backend-wan-configuration-stack)
-  - [4. RDM Database & CMSG IPC Mechanics](#4-rdm-database--cmsg-ipc-mechanics)
-  - [5. Web Interface Backend (`broadband.cgi`)](#5-web-interface-backend-broadbandcgi)
+- [Deep Dive: Subsystem Architecture](#-deep-dive-subsystem-architecture)
 - [Cryptographic Proofs & Evidence Verification](#-cryptographic-proofs--evidence-verification)
-- [Windows-Native Analysis Environment](#-windows-native-analysis-environment)
-- [Safety Protocol & Project Roadmap](#-safety-protocol--next-steps)
+- [Credits & Third-Party Notices](#-credits--third-party-notices)
 
 ---
 
-## 🎯 Overview & Mission
+## 🎯 Overview & Current Status
 
-The **Airtel AOT5221ZY** is a high-performance Wi-Fi 6 (802.11ax) dual-band residential gateway manufactured by **Zyxel (PX5311-R0)** on the **Realtek Taurus (RTL9607C)** platform. The stock firmware provided by Bharti Airtel is configured to route WAN traffic exclusively across the integrated GPON optical interface (`nas0_0` over SerDes / optical transceiver, Port Mask `0x80`).
+The **Airtel AOT-5221ZY** is a Wi-Fi 6 (802.11ax) dual-band GPON gateway manufactured by **Zyxel (`PX5311-R0`)** on the **Realtek Taurus (`RTL9607C`)** SoC. Stock Bharti Airtel firmware restricts the web UI, disables SSH, routes WAN exclusively over GPON (`nas0_0`), reboots every 5 minutes on non-Airtel BRAS connections, and runs Airtel TR-069 (`ztr69`) remote management.
 
-### Objective
-Enable **Ethernet WAN** operation through physical **LAN4** (Switch Port 3, Port Mask `0x08`) using an external upstream GPON ONT (Syrotech) as an Ethernet handoff, establishing a native **PPPoE** connection to the local ISP (`3jglobal`, MTU 1492), while keeping the factory Wi-Fi 6 wireless access point and LAN switching configurations 100% intact.
+This project solves **all firmware locks** cleanly without modifying dm-verity SquashFS flash images, turning **physical LAN4** (Switch Port 3, mask `0x08`) into a full standalone Ethernet WAN router (PPPoE or DHCP/IPoE) while retaining full `hwnat` (`fc_8277c.ko`) hardware offloading and Wi-Fi 6 routing.
 
-### Rule of Operation
-Strictly evidence-backed, **zero-guesswork**, read-only firmware reverse engineering. No speculative flashing, no blind NVRAM writes, no firmware patching without verified disassembly proof.
+👉 **Follow the full guide:** [Step-by-Step Unlock & Setup Guide](docs/STEP_BY_STEP_GUIDE.md)  
+👉 **Read the security audit:** [Phone-Home, Watchdog & Telemetry Audit](docs/PHONE_HOME_AND_TELEMETRY_AUDIT.md)
+
+---
+
+## 🚀 Quick Start (Automated Scripts)
+
+All scripts in [`scripts/`](scripts/) require only **Python 3.8+** (standard library only), **OpenSSL**, and **OpenSSH** (`ssh`). Store no secrets in Git — local `.env`, `backup-*/`, `*.cfg`, and `*.xml` files are ignored by `.gitignore`.
+
+```bash
+# 1. Backup stock config & enable LAN SSH (reboots router)
+python scripts/01_enable_ssh.py
+
+# 2. Unlock hidden Web UI (DebugVersionFlag=1 via /etc/rc.local) & fix ETH Connections Table visibility
+python scripts/02_unlock_ui.py
+
+# 3. Provision standalone Ethernet WAN (LAN4) + PPPoE + B-NEW-1 / BrasLock boot fixes
+python scripts/03_setup_ethwan_pppoe.py \
+  --pppoe-user "<YOUR_ISP_USERNAME>" \
+  --pppoe-pass "<YOUR_ISP_PASSWORD>" \
+  --service-name "<OPTIONAL_SERVICE_NAME>" \
+  --vlan-id 0 \
+  --mtu 1492 \
+  --lan-ip "192.168.0.1" \
+  --disable-radvd \
+  --scrub-acs
+
+# 4. Harden telemetry/remote access & run live verification audit
+python scripts/04_harden_and_verify.py --scrub-acs --sinkhole-hosts --disable-radvd
+
+# 5. (Optional) Add Static DHCP reservations or WCD.3 port forwards
+python scripts/05_manage_lan_rules.py add-dhcp --mac aa:bb:cc:dd:ee:ff --ip 192.168.0.50
+python scripts/05_manage_lan_rules.py add-forward --proto TCP --ext-port 443 --int-ip 192.168.0.50 --int-port 443 --name WebHTTPS
+```
+
+See [docs/STEP_BY_STEP_GUIDE.md](docs/STEP_BY_STEP_GUIDE.md) for DHCP/IPoE WAN, MAC cloning (`--clone-mac`), VLAN tagging (`--vlan-id`), and recovery/rollback instructions.
 
 ---
 
@@ -44,166 +72,70 @@ Strictly evidence-backed, **zero-guesswork**, read-only firmware reverse enginee
 
 | Parameter | Specification |
 | :--- | :--- |
-| **Device Model** | Airtel AOT5221ZY |
+| **Device Model** | Airtel AOT-5221ZY |
 | **OEM Base Model** | Zyxel PX5311-R0 |
 | **System-on-Chip (SoC)** | Realtek Taurus RTL9607C (Chip ID `0x6706`) |
 | **CPU Architecture** | Dual-Core ARM Cortex-A53 (AArch64 Little-Endian) |
-| **Operating System** | Embedded Linux 5.10.138 (OpenWrt 22.03-derived hybrid) |
-| **Kernel Modules** | `ca-rtk.ko` (Switch/MAC), `ca-ne.ko` (Network Engine/SerDes), `fc_8277c.ko` (Fastpath Flow Control) |
+| **Operating System** | Embedded Linux 5.10.138 (OpenWrt + MSTC CCC stack) |
+| **Kernel Modules** | `ca-rtk.ko` (Switch/MAC), `ca-ne.ko` (Network Engine), `fc_8277c.ko` (Hardware NAT) |
 | **Configuration Engine** | Zyxel / MSTC CCC (`ccc_be`, `ccc_das`, `libcmsg.so`, `libcccrdm.so`, `librdm.so`) |
-| **Storage Structure** | SPI NAND Flash, UBI Volumes, SquashFS + UBIFS |
+| **Storage Structure** | SPI NAND Flash, UBI Volumes, dm-verity SquashFS + `/overlay` persistence |
 
 ---
 
-## ⚡ Executive Summary of Discoveries
+## ⚡ Key Runtime Discoveries Beyond Static Analysis
 
-Through systematic static reverse engineering across 16 major audit phases:
+1. **`login_advance.cgi` Raw MD5 Quirk:** Unlike some Zyxel ONTs that call `encodeURIComponent(password)` before hashing `MD5(password + ":" + sid)`, AOT-5221ZY hashes the raw string when `encodeURIComponent` is absent from the login HTML. `scripts/zyxel_backup_restore.py` checks the fetched HTML dynamically.
+2. **Hidden `ETH Connections Table` Caused by GPON Flag:** `broadband.cgi` and `libwebutil.so` (`getWANDeviceObjectRequestedLinkType`) check `WANDevice.1.X_5067F0_GponInterafceConfig.Enable` before `WANSwitch.WANMode`. Leaving it `1` makes the Ethernet WAN table render completely empty even in `ETHER` mode; setting `Enable = 0` reveals all 8 WAN rows.
+3. **Runtime Confirmation & Fix for `B-NEW-1` (`pppoe_srv_name` Missing Newline):** `libbemodules.so` (`0xbd808`) writes `"pppoe_srv_name %s"` without `\n`, creating `pppoe_srv_name <SERVICE>linkname ppp131` in `/etc/ppp/options_nas0_notag` and causing `pppd` to exit with code `2`. `/etc/rc4_mstc.d/S99zz_ethwan_fix` detects the concatenated line on boot, inserts `\n`, applies optional WAN MAC cloning on `nas0` and `nas0_notag`, and launches `/bin/pppd`.
+4. **Airtel 5-Minute Reboot Watchdog (`X_5067F0_Bras`):** `ccc_be` (`BrasLock_EventHandlerFunc`) checks the PPPoE BRAS/AC-Name against Airtel's allowlist (`BrasList`) and runs `/usr/bin/bras_lock_reboot.sh 300 /tmp/braslockpid` (`reboot -d 300`) on non-Airtel ISPs. Disabling `X_5067F0_Bras.Enable = 0`, `X_5067F0_DeviceRecognition.Enable = 0`, and clearing `/tmp/braslockpid` eliminates the 5-minute reboot loop.
+5. **Safe Phone-Home Neutralization (`ztr69`, `obuspa`, `linkdetection`):**
+   - Disabling `ManagementServer.EnableCWMP = 0` and `PeriodicInformEnable = 0` moves `ztr69` into idle `state change to 1` and closes TR-069 listener port `7547` without triggering watchdog `/usr/bin/hachi` (which respawns `ztr69` if killed).
+   - Keeping `X_5067F0_Ext.WANSwitch.WanAutoDetect = 0` prevents `linkdetection` from overwriting `ManagementServer.URL` (`testacs.airtelbroadband.in:8103/`) and resetting `DefaultConnectionService`.
+   - `obuspa` (TR-369), `Airtel_Zerotouch*` SSIDs, `WCD.1` (`ppp111`), remote syslog, and remote PCAP are disabled/inert.
+6. **Flash Persistence & Power-Loss Caveat:** Runtime `ccctest` changes require `SAVE;` + `sync` to survive sudden power loss.
+7. **EasyMesh Repeater Limitation:** Unlocked `EasyMesh.cgi` supports `Controller` or `Disabled` roles only (no `Agent` extender UI).
 
-1. **Hardware Ethernet WAN Port Confirmed**: Switch port 3 (physical LAN4) is the platform's hardware Ethernet WAN port. In GPON mode, its port mask bit (`0x08`) is part of the LAN bridge. In Ethernet WAN mode, `rtk_wan_port_mapping(0, "nas0")` removes port 3 from LAN and maps it to `nas0`.
-2. **Interface Demultiplexing**: The Realtek SMUX subsystem creates `nas0_notag` for untagged traffic and `nas0_<vlan>` for 802.1Q tagged traffic.
-3. **PPPoE Launcher Compatibility**: The stock `/bin/pppd` and `libCmd.so` templates natively support launching PPPoE sessions over `nas0_notag` via `/etc/ppp/options_<ifname>`.
-4. **Data Model (RDM) Schema**: The router's configuration database uses standard TR-098 / TR-181 OIDs. GPON lives under `WANDevice.1.WANConnectionDevice.1`, while Ethernet WAN lives under `WANDevice.1.WANConnectionDevice.3`.
-5. **Backend Transaction Flow**: Switching WAN mode from IP to PPPoE in the stock firmware requires an atomic CMSG transaction: deleting the existing `WANIPConnection` (`OID 0xcd`), allocating a new IA via `rdmGetAvaliableIAByOID` (`OID 0xe3`), creating `WANPPPConnection`, populating credentials, and executing `cmsgRequestSave` followed by `cmsgRequestSend`.
+*(For complete static & runtime phase logs, see [`REVERSE_ENG.md`](REVERSE_ENG.md) and branch `research/ethernet-wan-pppoe`.)*
 
 ---
 
 ## 📁 Repository Structure
 
-```
-AirtelModemRev/
-├── README.md                                  # Primary repository overview and technical synthesis
-├── .gitignore                                 # Git rules (filters raw flash dumps, private certs, temp files)
-├── REVERSE_ENG.md                             # Authoritative 16-phase reverse engineering chronicle
-├── REVERSE ENG.md                             # Synchronized mirror of the master report
-│
-├── analysis/                                  # High-level disassembly scripts, symbols, and decoded configs
-│   ├── check_rdm_records.py                   # RDM database parser
-│   ├── config_rdm_decoded.xml                 # Decoded factory RDM XML schema
-│   ├── disasm.py                              # AArch64 Capstone disassembly utility
-│   ├── dynsym_*.txt                           # Dynamic symbol tables of core daemons/libraries
-│   ├── disasm/                                # Disassembly listings of key firmware functions
-│   │   ├── beConfigWANByPPPoE.txt             # Disassembly of libbemodules WAN PPPoE builder
-│   │   ├── beWanDoLayer3InterfaceAction_PPP.txt
-│   │   ├── beWanEnablePPPv4Client.txt         # Disassembly of PPPv4 client activation
-│   │   ├── constructL3WANDevName.txt          # Disassembly of Layer 3 device naming
-│   │   ├── createWANPPPConnectionCfgFile.txt  # Disassembly of PPP options file generator
-│   │   ├── libcccBeWan_eth_Init.txt           # Disassembly of Ethernet WAN port initializer
-│   │   ├── rtk_wan_port_mapping.txt           # Disassembly of Realtek switch port mapping
-│   │   └── setWanIpPppInterfaceName.txt       # Disassembly of PPP interface naming
-│   └── reports/                               # High-level inventory and architecture summaries
-│
-├── DUMPFILES/                                 # Isolated target binaries, kernel modules, and test scripts
-│   ├── broadband.cgi                          # Web WAN configuration backend binary
-│   ├── ca-rtk.ko, ca-ne.ko, fc_8277c.ko       # Realtek hardware switch & network engine drivers
-│   ├── ccc_be, ccc_das, ccctest.bin           # CCC management daemon, agent, and test CLI
-│   ├── libbemodules.so, libcccbe.so           # Central WAN management backend shared objects
-│   ├── libcmsg.so, libcccrdm.so, librdm.so    # CMSG IPC and RDM database access libraries
-│   ├── aot-current-pdm-config.xml             # Exported PDM configuration backup
-│   └── config.rdm                             # Factory default RDM database
-│
-└── full-router-dump/                          # Complete firmware research repository
-    ├── FILE_INVENTORY.csv                     # Exhaustive file manifest with sizes and timestamps
-    ├── FOLDER_TREE.txt                        # Complete directory layout tree
-    ├── README.md                              # Evidence handling protocols and storage guide
-    │
-    ├── analysis/
-    │   ├── rea-investigation/                 # Systematic investigation directories (Phases 00 to 10)
-    │   │   ├── 00-project-baseline/           # Baseline hardware and firmware audit
-    │   │   ├── 01-environment-and-rea/        # Windows-native toolchain validation
-    │   │   ├── 02-firmware-architecture/      # Boot, kernel, and process architecture
-    │   │   ├── 03-ethernet-wan/               # Physical LAN4 switch mapping audit
-    │   │   ├── 04-pppoe/                      # Native pppd and options file generator
-    │   │   ├── 05-rdm/                        # RDM database schema & record layout
-    │   │   ├── 06-network-integration/        # Layer 3 forwarders, routing, and NAT
-    │   │   ├── 07-gpon-vs-ethernet/           # GPON vs. Ethernet WAN execution differences
-    │   │   ├── 08-implementation-research/    # CMSG transaction mechanics
-    │   │   ├── 09-safety-and-testing/         # Rollback triggers and survival criteria
-    │   │   ├── 10-final-reports/              # Architectural sign-offs
-    │   │   ├── PROJECT_STATUS.md              # Milestone tracking ledger
-    │   │   ├── RESEARCH_LOG.md                # Chronological research session logs
-    │   │   ├── MASTER_FINDINGS.md             # Canonical technical finding records (FINDING-001..RDM-004)
-    │   │   ├── NEXT_STEPS.md                  # Prioritized action plan
-    │   │   └── working/                       # Decompilation scripts and assembly dumps
-    │   │       ├── broadband_cgiMain_disasm.txt
-    │   │       └── scripts/                   # Specialized Python analysis utilities
-    │   └── reports/                           # Hash manifests, slot diffs, and binwalk signatures
-    │
-    ├── filesystem/
-    │   ├── rootfs/                            # Complete extracted Linux 5.10 AArch64 root filesystem
-    │   └── rootfs-symlinks.json               # Symbolic link reconstruction manifest
-    │
-    ├── flash/                                 # Cryptographic manifests for raw flash partitions
-    │   ├── physical-mtd-sha256.csv            # SHA-256 manifest of raw physical MTD partitions
-    │   └── ubi-volumes-sha256.csv             # SHA-256 manifest of raw UBI volumes
-    │
-    ├── hardware/                              # Device tree artifacts
-    │   ├── device-tree.dtb                    # Compiled Device Tree Blob
-    │   └── router-device-tree.dts             # Decompiled Device Tree Source
-    │
-    ├── inventory/                             # System memory and flash partition layout documentation
-    └── private-volumes/                       # Hash manifests for private volumes
-        └── private-volumes-sha256.csv         # Cryptographic record for private identity blocks
+```text
+├── README.md                                  # Master overview & quick start
+├── REVERSE_ENG.md                             # Complete Phases 0–20 reverse-engineering chronicle
+├── docs/
+│   ├── STEP_BY_STEP_GUIDE.md                  # Full operator walkthrough & recovery guide
+│   └── PHONE_HOME_AND_TELEMETRY_AUDIT.md      # Watchdog, TR-069, TR-369 & firewall audit
+├── scripts/
+│   ├── THIRD_PARTY_NOTICES.md                 # MIT license notice for upstream Zyxel tools
+│   ├── zyxel_backup_restore.py                # Fixed backup/decrypt/encrypt/restore CLI
+│   ├── ssh_helper.py                          # Cross-platform SSH & ccctest helper
+│   ├── 01_enable_ssh.py                       # Step 1: backup + enable LAN SSH
+│   ├── 02_unlock_ui.py                        # Step 2: unlock Web UI + reveal ETH WAN table
+│   ├── 03_setup_ethwan_pppoe.py               # Step 3: LAN4 Ethernet WAN + PPPoE + boot hook
+│   ├── 04_harden_and_verify.py                # Step 4: anti-lock / anti-CWMP hardening & audit
+│   └── 05_manage_lan_rules.py                 # Step 5: static DHCP leases & WCD.3 port forwards
+├── analysis/                                  # Disassembly scripts, symbols & decoded schemas
+├── DUMPFILES/                                 # Extracted target binaries & RDM snapshots
+└── full-router-dump/                          # Extracted root filesystem & SHA-256 manifests
 ```
 
 ---
 
-## 🔍 Deep Dive: Subsystem Analysis
+## 🔍 Deep Dive: Subsystem Architecture
 
-### 1. Switch Port Mapping & Hardware Masks
-- **Binary:** `/lib/MSTC/libcccbe.so` (`libcccBeWan_eth_Init` at `0x37c84`).
-- **Driver:** `/lib/modules/5.10.138/ca-rtk.ko`.
-- **Operation:**
-  Calls `rtk_wan_port_mapping(0, "nas0")`, which invokes IOCTL commands on the Realtek switch driver.
-  - Port 0: LAN1 (Mask `0x01`)
-  - Port 1: LAN2 (Mask `0x02`)
-  - Port 2: LAN3 (Mask `0x04`)
-  - **Port 3: LAN4 (Mask `0x08`)** &larr; **Physical Ethernet WAN Target**
-  - Port 7: GPON Optical SerDes (Mask `0x80`)
-
-### 2. Virtual Network Layer (`nas0_notag`)
-- **Binary:** `/bin/smuxctl`.
-- Realtek SMUX handles tagged/untagged packet steering.
-- The Ethernet WAN lower-layer interface is initialized as `nas0`.
-- For untagged PPPoE handoffs (standard Indian fiber ISP handoff via external ONT), `smuxctl` registers `nas0_notag`.
-- PPPoE options generator binds `pppd` to `nas0_notag`.
-
-### 3. Backend WAN Configuration Stack
-- **Daemon:** `ccc_be` (CCC Backend Engine).
-- **Core WAN Module:** `libbemodules.so`.
-- **Functions:**
-  - `beConfigWANByPPPoE` (`0x664a8`): Formulates options files (`/etc/ppp/options_ppp131`), binds interface names, parses MTU/MRU, and configures authentication protocol.
-  - `createWANPPPConnectionCfgFile` (`0x6a7c0`): Writes configuration parameters to disk.
-  - `beWanEnablePPPv4Client` (`0x66ee4`): Triggers client activation.
-  - `beWanDoLayer3InterfaceAction` (`0x6bf78`): Configures default route, NAT, and firewall rules upon link acquisition.
-
-### 4. RDM Database & CMSG IPC Mechanics
-- Configuration is not stored in plain flat files; it is governed by the **RDM (Relational Data Model)** database.
-- Inter-process communication uses **CMSG (Configuration Message Service)** via UNIX domain sockets:
-  - `cmsgCreateRequest()`: Initiates a transaction.
-  - `cmsgRequestSelId()`: Selects target OID and Instance Address (IA).
-  - `cmsgRequestSetIndexedObj()`: Deletes (`0`) or creates (`1`) child objects.
-  - `cmsgRequestSet()`: Applies parameter updates.
-  - `cmsgRequestSave()`: Writes persistent state to `/data/config.rdm`.
-  - `cmsgSendRecv()`: Commits transaction to `ccc_be` and triggers backend callbacks.
-
-### 5. Web Interface Backend (`broadband.cgi`)
-- **Binary:** `/www/cgi-bin/broadband.cgi` (61,760 bytes AArch64 ELF).
-- **Endpoint:** Handles POST requests from the Broadband WAN configuration web GUI.
-- **Conversion Workflow:**
-  When switching from Ethernet DHCP (`WANIPConnection`) to Ethernet PPPoE (`WANPPPConnection`):
-  1. Identifies existing child `WANIPConnection` under `WANConnectionDevice.3` (OID `0xcd`).
-  2. Preserves existing port triggering entries in a temporary linked list.
-  3. Executes `cmsgRequestSetIndexedObj(req, 0)` &rarr; **Deletes old WANIPConnection**.
-  4. Calls `rdmGetAvaliableIAByOID(rdmCB, 0xe3, parentIA)` &rarr; **Dynamically allocates new WANPPPConnection instance**.
-  5. Executes `cmsgRequestSetIndexedObj(req, 1)` &rarr; **Creates new WANPPPConnection**.
-  6. Sets `Username`, `Password`, `PPPoEServiceName`, `MaxMTUSize`, `NATEnabled`, `Enable=1`.
-  7. Commits via `cmsgRequestSave` and `cmsgSendRecv`.
+1. **Switch Port Mapping (`libcccbe.so` @ `0x37c84`):** `rtk_wan_port_mapping(0, "nas0")` removes Switch Port 3 (physical LAN4, mask `0x08`) from LAN bridge `br0` and assigns it to `nas0` via `/proc/ni/dev_port_mapping` and `/proc/fc/ctrl/wan_port_mask`.
+2. **SMUX Interface Demux (`/bin/smuxctl`):** Registers `nas0_notag` for untagged Ethernet WAN frames or `nas0_<vlan>` for tagged frames.
+3. **RDM & PPP Naming (`ccc_be`):** Instance `WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1` maps deterministically via `IA 1.3.1` to Linux PPP unit `ppp131` with `hwnat` acceleration active (`/proc/fc/ctrl/hwnat = 1`) and global MSS clamping (`TCPMSS --clamp-mss-to-pmtu`).
+4. **Boot Persistence:** `/etc/rc.local` re-applies `DebugVersionFlag = 1` (`sleep 20`), while `/etc/rc4_mstc.d/S99zz_ethwan_fix` enforces anti-BRAS-lock, clones MAC if configured, fixes the `pppoe_srv_name` newline bug in `/etc/ppp/options_nas0*`, and starts `/bin/pppd`.
 
 ---
 
 ## 🔒 Cryptographic Proofs & Evidence Verification
 
-Every firmware binary analyzed in this project is verified against SHA-256 digests computed directly from source dumps:
+All firmware binaries verified against SHA-256 digests from extracted router dumps:
 
 | Target File | Extracted Size | SHA-256 Digest |
 | :--- | :---: | :--- |
@@ -220,36 +152,18 @@ Every firmware binary analyzed in this project is verified against SHA-256 diges
 | `fc_8277c.ko` | 2,088,432 B | `c9116160081ef242f69315e11e408e5423d061cfeedf7b8f235af31ee884ecf0` |
 | `config.rdm` | 63,005 B | `fb50191e922a0b90dfa565fa973f854fdf52611aba40ff067d4e7f853f7b70e7` |
 
----
-
-## 💻 Windows-Native Analysis Environment
-
-All reverse engineering was performed on **Windows 11 Pro 64-bit** without virtual machines, WSL, or Linux hosts:
-
-- **Scripting & Automation**: PowerShell 7 & Python 3.12.10
-- **Disassembly Engine**: [Capstone Engine 5.0.9](https://www.capstone-engine.org/) (`CS_ARCH_ARM64`, `CS_MODE_LITTLE_ENDIAN`)
-- **ELF Parsing**: [pyelftools 0.33](https://github.com/eliben/pyelftools)
-- **Binary Analysis Framework**: NSA Ghidra 11.x for Windows (JDK 21)
-- **Symbol Resolution**: Custom AST and basic-block branch tracers implemented in Python.
+### Milestones
+- [x] Phases 0–15: Static hardware switch mapping, SMUX, `pppd` & RDM schema analysis.
+- [x] Phase 16: Fixed `login_advance.cgi` authentication & unlocked `broadband.cgi` `ETH Connections Table`.
+- [x] Phase 17: Confirmed & bypassed `libbemodules.so` `B-NEW-1` newline bug (`S99zz_ethwan_fix`).
+- [x] Phase 18: Identified & neutralized 5-minute BRAS-lock reboot watchdog (`X_5067F0_Bras`).
+- [x] Phase 19: Completed full TR-069/TR-369/telemetry audit (`ztr69`, `obuspa`, `linkdetection`, `ACL`).
+- [x] Phase 20: Full standalone Ethernet-WAN router operation validated across power cycles (`hwnat=1`, static DHCP, `WCD.3` port forwarding).
 
 ---
 
-## 🛡️ Safety Protocol & Next Steps
+## 🙏 Credits & Third-Party Notices
 
-### Safety Guarantees
-1. **Read-Only Verification**: All findings derived purely from disassembling unpacked binaries.
-2. **Crash-Safe Operations**: No flash memory partitions (`/dev/mtd*`) or UBI volumes will ever be directly written or modified via raw block access.
-3. **Rollback Assurance**: Configuration changes will strictly use vendor-supported CMSG/RDM transactions, allowing complete rollback to the factory backup (`ether-backup.lz` / `rollback.ccc`).
-
-### Current Status & Milestones
-- [x] Phase 0–14: Hardware port mapping, SMUX untagged interface creation, pppd launcher mechanics, and RDM schema verified.
-- [x] Phase 15: Static PPPoE RDM Integration Architecture Audit signed off.
-- [ ] Phase 16: Complete `broadband.cgi` web backend POST handler parameter mapping.
-- [ ] Phase 17: Live read-only verification of active RDM instances via serial / SSH.
-- [ ] Phase 18: Deployment execution of Ethernet WAN PPPoE unlock.
-
----
-
-## 📄 License & Attribution
-
-This repository is maintained for educational, interoperability, and reverse-engineering research purposes under fair-use provisions for device repurposing and electronic waste reduction. All trademarks, binary names, and firmware components belong to their respective owners (Bharti Airtel Ltd., Zyxel Communications Corp., Realtek Semiconductor Corp.).
+- **[sanidhyy/unlock-airtel-router](https://github.com/sanidhyy/unlock-airtel-router)** (MIT License) — Web UI unlock (`DebugVersionFlag`), LAN SSH config enable, and Python Zyxel AES-256-CBC backup/restore framework adapted in [`scripts/zyxel_backup_restore.py`](scripts/zyxel_backup_restore.py), [`scripts/01_enable_ssh.py`](scripts/01_enable_ssh.py), and [`scripts/02_unlock_ui.py`](scripts/02_unlock_ui.py). See [`scripts/THIRD_PARTY_NOTICES.md`](scripts/THIRD_PARTY_NOTICES.md).
+- **[ankurpandeyvns](https://gist.github.com/ankurpandeyvns/0f72eb73f5724f83b9ceebe079162505)** — original Zyxel backup decryption key discovery.
+- **Educational & Research Disclaimer:** Only use on hardware you own or have authorization to administer. Keep all `.cfg`/`.xml`/`.env` backups offline and private.

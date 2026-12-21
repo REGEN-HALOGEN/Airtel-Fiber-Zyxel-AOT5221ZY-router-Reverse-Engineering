@@ -1431,3 +1431,58 @@ passive
      SAVE;
      SEND;
      ```
+
+
+---
+
+## PHASE 16: AUTHENTICATION, UI GATEKEEPING & `broadband.cgi` VISIBILITY FIX (RUNTIME VALIDATED)
+
+### 16.1 `/cgi-bin/login_advance.cgi` Raw MD5 Authentication Quirk
+Automated Zyxel backup/restore tools derived from other models pre-escape passwords using `encodeURIComponent()` before hashing `MD5(password + ":" + sid)`. Runtime HTTP inspection on AOT-5221ZY (`R_2.11`) showed `/cgi-bin/login_advance.cgi` computes `hex_md5(password + ":" + sid)` without URL-encoding unless `encodeURIComponent` appears in the served HTML. Checking `"encodeURIComponent" in login_page` restores full backup download, OpenSSL AES-256-CBC decrypt/encrypt (`EwhJaD44DfprDOs7OXx9jzAtLg5PKtD8`), and `.cfg` restore support.
+
+### 16.2 Hidden Web UI Gate (`X_5067F0_DebugVersionFlag`) & `ETH Connections Table` Empty-Table Root Cause
+1. Setting `InternetGatewayDevice.DeviceInfo.X_5067F0_DebugVersionFlag = 1` via `ccctest` (plus `/etc/rc.local` `sleep 20` persistence hook) enables hidden server-side HTML template zones (`lanSetup.cgi` Apply button, `broadband.cgi` `Wan Mode`, `EasyMesh.cgi`).
+2. Even with `WANSwitch.WANMode = ETHER` and `DebugVersionFlag = 1`, `broadband.cgi` rendered an **empty** `ETH Connections Table`. Live disassembly of `broadband.cgi` + `libwebutil.so` (`getWANDeviceObjectRequestedLinkType`) confirmed the handler inspects `InternetGatewayDevice.WANDevice.1.X_5067F0_GponInterafceConfig.Enable` **before** checking `WANMode`.
+3. Setting `X_5067F0_GponInterafceConfig.Enable = 0` immediately exposes all 8 Ethernet WAN connection rows.
+4. Unlocked `EasyMesh.cgi` / `EasyMesh.html` exposes only `Controller` and `Disabled` modes (no wireless repeater `Agent` UI).
+
+---
+
+## PHASE 17: RUNTIME CONFIRMATION OF `B-NEW-1` & ETHERNET WAN BOOT FIX (`S99zz_ethwan_fix`)
+
+1. Live deployment confirmed **B-NEW-1** byte-for-byte on hardware: provisioning any non-empty `PPPoEServiceName` on `WCD.3.WANPPPConnection.1` writes `pppoe_srv_name <SERVICE>linkname ppp131` (missing `\n`) to `/etc/ppp/options_nas0_notag`, causing `/bin/pppd` to exit silently with `exit(2)`.
+2. Furthermore, direct live `ccctest ADD ...WANPPPConnection` fails validation (`CCC_MSG_VALIDATE_FAIL`) when creating a sibling object alongside `WCD.3.WANIPConnection.1`, whereas restoring a patched encrypted XML `.cfg` cleanly initializes `WCD.3.WANPPPConnection.1` (`ppp131`) alongside parked `WCD.1` (`ppp111`, `Enable = 0`) and updates both IPv4/IPv6 `DefaultConnectionService` pointers.
+3. For ISPs enforcing PPPoE MAC binding (`PADI` ignored unless coming from an authorized MAC), cloning the target MAC onto both `nas0` and `nas0_notag` via `ip link set dev ... address ...` must occur before launching `pppd`.
+4. `/etc/rc4_mstc.d/S99zz_ethwan_fix` resolves all boot-time issues persistently on `/overlay`:
+   - Waits for `nas0_notag` (or `nas0_<vlan>`) and `/etc/ppp/options_*`
+   - Applies optional MAC clone on `nas0` + target WAN subinterface
+   - Inserts the missing `\n` between `pppoe_srv_name <SERVICE>` and `linkname ppp131`
+   - Starts `/bin/pppd file /etc/ppp/options_<if> <if>` cleanly with `hwnat=1` (`fc_8277c.ko`) active
+
+---
+
+## PHASE 18: AIRTEL 5-MINUTE REBOOT WATCHDOG (`X_5067F0_Bras` / `BrasLock`)
+
+Live runtime soak testing after PPPoE came up revealed an undocumented **300-second reboot loop** when connected to any non-Airtel ISP BRAS:
+- **Root Cause:** `ccc_be` / `/lib/MSTC/libbemodules.so` (`BrasLock_EventHandlerFunc`) compares the remote PPPoE concentrator name against `InternetGatewayDevice.X_5067F0_Bras.BrasList` (`AIRBRAS_*`, `brasdel-*`, etc.). On mismatch while `X_5067F0_Bras.Enable = 1`, `ccc_be` executes `/usr/bin/bras_lock_reboot.sh 300 /tmp/braslockpid`, calling `reboot -d 300`.
+- **Resolution:**
+  1. Kill any active PID in `/tmp/braslockpid` and remove `/tmp/braslockpid`.
+  2. Set `InternetGatewayDevice.X_5067F0_Bras.Enable = 0` and `InternetGatewayDevice.X_5067F0_DeviceRecognition.Enable = 0` (`SAVE;` + `sync`).
+  3. Reinforce both in `S99zz_ethwan_fix` at every boot to prevent default PDM XML omission from re-enabling `BrasLock`.
+
+---
+
+## PHASE 19: FULL TELEMETRY, TR-069, TR-369 & FIREWALL AUDIT
+
+1. **TR-069 (`ztr69`):** Prior to hardening, `ztr69` actively retried `http://tms.airtelbroadband.in:8103` (`125.19.17.48:8103`) and exposed `CURRENT_ACS` port `7547`. Because `/usr/bin/hachi` respawns `ztr69` if killed, the clean fix is `ManagementServer.EnableCWMP = 0` + `PeriodicInformEnable = 0` (putting `ztr69` into idle `state change to 1`), optionally blanking `URL`/credentials and flushing `iptables -t nat -F CURRENT_ACS`.
+2. **TR-369 / EmbedUR (`obuspa`):** Factory read-only defaults contain `ssl://broadband-mqtt.airtel.com:8883` and template rules `EMBEDUR_TCP` (`8883`) / `EMBEDUR_UDP` (`9995`), but `obuspa` is disabled (`TR369 Enable=0`, 0-byte `/tmp/tr369Mapping`, empty `TR181_FrwlInputChain1`).
+3. **Access Control & Persistence:** `X_5067F0_RemoteMGMT` restricts `HTTP`, `HTTP2`, `SSH`, `DNS`, and `ICMP` to `br0` (`LAN`), with `TELNET`/`FTP`/`SNMP` disabled and `/etc/dropbear/authorized_keys` empty. All `ccctest` mutations must end with `SAVE;` + `sync` so sudden power loss does not revert RDM state.
+
+---
+
+## PHASE 20: LAN SERVICES & HARDWARE PERFORMANCE VALIDATION
+
+- **Static DHCP:** Requires `X_5067F0_DHCPStaticAddressEnable = 1` + `DHCPStaticAddress.{i}` entries (`Chaddr`, `Yiaddr`, `Enable=1`), generating `static_lease` lines in `/etc/udhcpd.conf`.
+- **Port Forwarding:** Rules must be added to `WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1.PortMapping` (`NAT_PREROUTING` + `NATFORWARD`), not `WCD.1` (GPON).
+- **Empty IPv6 RA Note (`radvd`):** On IPv4-only ISPs (`WCD.3` IPv6 disabled), `radvd` continues broadcasting `AdvDefaultLifetime 180` (`::/0` via link-local) unless stopped cleanly (`killall radvd`).
+- **Automated Reproducibility:** Full end-to-end operator guide (`docs/STEP_BY_STEP_GUIDE.md`), security audit (`docs/PHONE_HOME_AND_TELEMETRY_AUDIT.md`), and modular Python scripts (`scripts/01_enable_ssh.py` through `scripts/05_manage_lan_rules.py`) added to repository.

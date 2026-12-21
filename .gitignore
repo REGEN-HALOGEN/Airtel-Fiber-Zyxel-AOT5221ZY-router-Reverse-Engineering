@@ -3,7 +3,25 @@
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
-# 1. Flash Partition Dumps & Large UBI Images (> 100MB / > 50MB)
+# 1. Local Credentials, Secrets, & Router Backups (NEVER COMMIT!)
+# ------------------------------------------------------------------------------
+.env
+.env.*
+backup-*/
+config-*.cfg
+config-*.xml
+*.cfg
+!DUMPFILES/*.cfg
+*.xml
+!analysis/config_rdm_decoded.xml
+!DUMPFILES/*.xml
+*.log
+*.tmp
+*.bak
+askpass_*
+
+# ------------------------------------------------------------------------------
+# 2. Flash Partition Dumps & Large UBI Images (> 100MB / > 50MB)
 # ------------------------------------------------------------------------------
 # Raw flash dumps exceed GitHub's 100MB file limit and 50MB warning threshold.
 # The extracted filesystem is fully preserved in full-router-dump/filesystem/rootfs/.
@@ -18,7 +36,7 @@ full-router-dump/analysis/source-archives/*.tar.gz
 !full-router-dump/flash/*.txt
 
 # ------------------------------------------------------------------------------
-# 2. Private Volumes & Device Identity Data
+# 3. Private Volumes & Device Identity Data
 # ------------------------------------------------------------------------------
 # Hardware-specific secrets, certificates, and runtime NVRAM
 full-router-dump/private-volumes/*.bin
@@ -27,7 +45,7 @@ full-router-dump/private-volumes/*.bin
 !full-router-dump/private-volumes/private-volumes-sha256.csv
 
 # ------------------------------------------------------------------------------
-# 3. Accidental Dotfiles & Local Scanner Artifacts
+# 4. Accidental Dotfiles & Local Scanner Artifacts
 # ------------------------------------------------------------------------------
 DUMPFILES/.claude.json
 DUMPFILES/.gitconfig
@@ -36,7 +54,7 @@ DUMPFILES/.npmrc
 DUMPFILES/advanced_ip_scanner_*.bin
 
 # ------------------------------------------------------------------------------
-# 4. Third-Party Vendor Packages & Symlinks
+# 5. Third-Party Vendor Packages & Symlinks
 # ------------------------------------------------------------------------------
 # Capstone and pyelftools wheels installed locally; use requirements / global pip
 analysis/vendor/
@@ -47,7 +65,7 @@ analysis/scratch/
 analysis/rea-investigation
 
 # ------------------------------------------------------------------------------
-# 5. Python & Bytecode Artifacts
+# 6. Python & Bytecode Artifacts
 # ------------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
@@ -56,10 +74,8 @@ __pycache__/
 *.egg-info/
 
 # ------------------------------------------------------------------------------
-# 6. Temporary Files & Editor Settings
+# 7. Temporary Files & Editor Settings
 # ------------------------------------------------------------------------------
-*.tmp
-*.bak
 *.swp
 *.swo
 *~
@@ -67,7 +83,7 @@ __pycache__/
 .idea/
 
 # ------------------------------------------------------------------------------
-# 7. OS Metadata
+# 8. OS Metadata
 # ------------------------------------------------------------------------------
 Thumbs.db
 ehthumbs.db
