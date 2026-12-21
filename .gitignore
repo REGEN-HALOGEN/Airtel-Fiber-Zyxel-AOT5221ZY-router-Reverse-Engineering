@@ -14,7 +14,11 @@ config-*.xml
 !DUMPFILES/*.cfg
 *.xml
 !analysis/config_rdm_decoded.xml
-!DUMPFILES/*.xml
+DUMPFILES/aot-current-*
+DUMPFILES/config-before-ether*
+DUMPFILES/ether-backup*
+analysis/*_decoded.txt
+full-router-dump/inventory/system-inventory.txt
 *.log
 *.tmp
 *.bak
